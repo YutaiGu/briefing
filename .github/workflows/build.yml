@@ -16,6 +16,9 @@ jobs:
         include:
           - os: windows-latest
           - os: macos-latest      # Apple Silicon (arm64)
+            mac: apple-silicon
+          - os: macos-15-intel    # Intel (x86_64): Intel Macs cannot run the arm64 build
+            mac: intel
     runs-on: ${{ matrix.os }}
 
     steps:
@@ -63,12 +66,13 @@ jobs:
           ditto "dist/Briefing.app" "dist/dmg/Briefing.app"
           ln -s /Applications "dist/dmg/Applications"
           hdiutil create -volname "Briefing" -srcfolder "dist/dmg" \
-            -ov -format UDZO "dist/briefing-${{ github.ref_name }}-macos.dmg"
+            -ov -format UDZO "dist/briefing-${{ github.ref_name }}-macos-${{ matrix.mac }}.dmg"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: "Briefing ${{ github.ref_name }}"
+          prerelease: ${{ contains(github.ref_name, '-') }}   # v1.5.9-rc1 etc. are test builds, not "Latest"
           body: |
             ## Download
 
@@ -76,7 +80,7 @@ jobs:
             1. Extract to any folder (e.g. `C:\briefing\`)
             2. Run `briefing.exe` — the panel opens automatically
 
-            **macOS (Apple Silicon)** — `briefing-${{ github.ref_name }}-macos.dmg`
+            **macOS** — Apple Silicon (M1/M2/M3…): `briefing-${{ github.ref_name }}-macos-apple-silicon.dmg`; Intel: `briefing-${{ github.ref_name }}-macos-intel.dmg`
             1. Open the `.dmg` and drag **Briefing** into the **Applications** folder
             2. First launch: double-click **Briefing** (it's blocked), then open
                **System Settings ▸ Privacy & Security**, scroll down and click
@@ -89,4 +93,4 @@ jobs:
             - macOS: drag **Briefing** to Trash, then delete `~/Library/Application Support/Briefing/` for a full clean.
           files: |
             dist/briefing-${{ github.ref_name }}-windows.zip
-            dist/briefing-${{ github.ref_name }}-macos.dmg
+            dist/briefing-${{ github.ref_name }}-macos-*.dmg
