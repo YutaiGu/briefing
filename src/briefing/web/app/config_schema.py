@@ -8,16 +8,17 @@ from typing import Any, Dict, List
 # Curated "<provider>/<model>" options for the model dropdowns. The provider
 # prefix (before the first "/") selects which PROVIDERS row supplies key + URL;
 # the rest is the model name sent to that endpoint. Users may also type custom.
+# Common models only, all with 500K+ context (transcripts are long) and known to the
+# price table (an unknown model falls back to 8K input / 4K output budgets).
 MODEL_OPTIONS: List[str] = [
-    "openai/gpt-6-astra", "openai/gpt-6-sol", "openai/gpt-6-luna",
+    "openai/gpt-6-astra", "openai/gpt-6.1-sol", "openai/gpt-6.1-terra", "openai/gpt-6-luna",
     "deepseek/deepseek-v4-pro", "deepseek/deepseek-flash",
-    "gemini/gemini-3.1-pro-preview", "gemini/gemini-3.8-flash",
+    "gemini/gemini-4-argon", "gemini/gemini-3.8-flash",
     "gemini/gemini-3.5-flash-lite", "gemini/gemini-3.1-flash-lite",
-    "openrouter/anthropic/claude-fable-5.1", "openrouter/anthropic/claude-opus-5.5",
-    "openrouter/anthropic/claude-sonnet-5", "openrouter/anthropic/claude-haiku-4.5",
+    "openrouter/anthropic/claude-opus-5.5",
+    "openrouter/anthropic/claude-sonnet-5.5", "openrouter/anthropic/claude-haiku-5.5",
     "openrouter/x-ai/grok-4.7",
-    "openrouter/qwen/qwen3.8-max-prime", "openrouter/qwen/qwen3.8-flash",
-    "openrouter/moonshotai/kimi-k3",
+    "openrouter/qwen/qwen3.8-flash",
 ]
 DEFAULT_MODEL = "openai/gpt-6-luna"
 

@@ -136,8 +136,7 @@ def completion(model, messages, api_key=None, api_base=None,
         bad = _rejected_param(status, raw, payload)
         if bad is None:
             break
-        print(f"[llm] {model} rejected '{bad}', retrying without it")
-        rejected.add(bad)
+        rejected.add(bad)   # silent: dropping an unsupported param is expected, not an error
 
     data = _wrap(raw if isinstance(raw, dict) else {"error": raw})
     data["_hidden_params"] = {"response_cost": _cost(model, data.get("usage") or {})}
