@@ -55,6 +55,7 @@ class Runner:
             stdout=log_file,
             stderr=subprocess.STDOUT,
             cwd=str(work_dir),
+            start_new_session=sys.platform != "win32",
         )
         PID_PATH.write_text(str(proc.pid))
         self.process = proc
@@ -66,7 +67,11 @@ class Runner:
             return False
         try:
             if self.process and self.process.poll() is None:
-                self.process.terminate()
+                # Stop the persistent video pool together with its owning worker.
+                if sys.platform == "win32":
+                    subprocess.run(["taskkill", "/PID", str(self.process.pid), "/T", "/F"], check=False)
+                else:
+                    os.killpg(self.process.pid, signal.SIGTERM)
                 try:
                     self.process.wait(timeout=5)
                 except subprocess.TimeoutExpired:

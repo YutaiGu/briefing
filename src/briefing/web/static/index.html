@@ -81,6 +81,11 @@
 
     /* progress */
     .progress-wrap { background: none; border: none; padding: 0; box-shadow: none; }
+    #progressbox { overflow-x: auto; }
+    .queue-action { width: 100px; white-space: nowrap; text-align: right; }
+    .queue-action button[data-action="delete"]:hover { color: var(--err); background: var(--err-bg); border-color: var(--err); }
+    .queue-action button { padding: 3px 9px; font-size: 12px; margin-left: 6px; }
+    .queue-action span { font-family: var(--mono); color: var(--muted); }
     table.progress { width: 100%; border-collapse: collapse; font-size: 13px; }
     table.progress th { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
     table.progress th.num, table.progress td.num { text-align: right; font-family: var(--mono); font-size: 12.5px; }
@@ -886,11 +891,26 @@
       return progressCell(it.transcribe);
     }
 
-    function renderProgress(items) {
-      // a task that left the in-progress set just completed — accumulate it (kept until next Run)
+    function queueAction(item, canDefer) {
+      if (item._justDone) return "";
+      if (item.stopping) return "Moving…";
+      const remove = `<button class="secondary" data-action="delete" data-id="${item.id}"
+        title="Delete task and skip future runs" aria-label="Delete task">×</button>`;
+      if (item.running) {
+        const hint = canDefer ? "Stop and move to the end of the queue" : "No other videos waiting";
+        return `<button class="secondary" data-action="stop" data-id="${item.id}" title="${hint}" ${canDefer ? "" : "disabled"}>Stop</button>${remove}`;
+      }
+      if (!item.position) return "";
+      return `<span>${item.position}</span><button class="secondary" data-action="up" data-id="${item.id}"
+        title="Move up one place" aria-label="Move up one place" ${item.position === 1 ? "disabled" : ""}>↑</button>${remove}`;
+    }
+
+    function renderProgress(items, roundId, deletedIds = []) {
+      progressbox.dataset.round = roundId || "";
+      const deleted = new Set(deletedIds);
       const currentIds = new Set(items.map(i => i.video_id));
       prevProgress.forEach((row, id) => {
-        if (!currentIds.has(id)) {
+        if (!currentIds.has(id) && !deleted.has(row.id)) {
           doneProgress.set(id, { ...row, download: "done", transcribe: "done", summarize: "done", push: "done", _justDone: true });
         }
       });
@@ -902,6 +922,7 @@
         progressbox.innerHTML = `<div class="progress-empty">No tasks in progress.</div>`;
         return;
       }
+      const canDefer = items.filter(it => it.position).length > items.filter(it => it.stopping).length;
       const rows = all.map(it => {
         const id = it.video_id || "";
         const shortId = id.length > 12 ? id.slice(0, 12) + "…" : id;
@@ -910,7 +931,8 @@
         const tokens = cell(it.tokens, n => Number(n).toLocaleString());
         const cost = cell(it.cost, n => `$${Number(n).toFixed(4)}`);
         return `<tr class="${it._justDone ? "done-row" : ""}">
-          <td class="title" title="${(it.title || "").replace(/"/g, "&quot;")}">${it.title || shortId}</td>
+          <td class="queue-action">${queueAction(it, canDefer)}</td>
+          <td class="title" title="${escapeHtml(it.title).replace(/"/g, "&quot;")}">${escapeHtml(it.title || shortId)}</td>
           <td>${progressCell(it.download)}</td>
           <td>${transcribeCell(it)}</td>
           <td>${progressCell(it.summarize)}</td>
@@ -921,19 +943,39 @@
       }).join("");
       progressbox.innerHTML = `<table class="progress">
         <thead><tr>
-          <th>Title</th><th>Download</th><th>Transcribe</th><th>Summarize</th><th>Push</th>
+          <th>Queue</th><th>Title</th><th>Download</th><th>Transcribe</th><th>Summarize</th><th>Push</th>
           <th class="num">Token</th><th class="num">Cost</th>
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
     }
 
+    let progressRequest = 0;
+    progressbox.addEventListener("click", async event => {
+      const button = event.target.closest("button[data-action]");
+      if (!button || button.disabled) return;
+      button.disabled = true;
+      const { id, action } = button.dataset;
+      const round = encodeURIComponent(progressbox.dataset.round);
+      try {
+        const res = await fetch(`/api/progress/${id}/${action}?round_id=${round}`, { method: "POST" });
+        if (!res.ok && res.status !== 409) throw new Error();
+      } catch {
+        alert("Could not update the queue.");
+      } finally {
+        await fetchProgress();
+      }
+    });
+
     async function fetchProgress() {
+      const request = ++progressRequest;
       try {
         const res = await fetch("/api/progress?limit=300");
+        if (!res.ok) throw new Error();
         const data = await res.json();
-        renderProgress(data.items || []);
+        if (request === progressRequest) renderProgress(data.items || [], data.round_id, data.deleted_ids);
       } catch (_) {
+        if (request !== progressRequest) return;
         progressbox.innerHTML = `<div class="progress-empty">Progress load failed.</div>`;
       }
     }

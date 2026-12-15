@@ -1,9 +1,10 @@
 import json
+from uuid import uuid4
 import requests
 from datetime import datetime
 
 from briefing.config import api_model, READ_LANGUAGE, OUTPUT_DIR, NTFY_SERVER, COMPRESS_LEVEl, REPORT_DIR, PUSH_TO, load_prompt
-from briefing.db import get_unpushed, update_entries
+from briefing.db import Video, get_unpushed
 from briefing.summarizer_agent import request_gpt
 from briefing.summarizer_agent.validators import check_translate, normalize_bold
 
@@ -31,10 +32,10 @@ def pushto_ntfy(message: str) -> bool:
         print(f"Push Error (ntfy): {e}")
         return False
 
-def pushto_localfile(message: str) -> None:
+def pushto_localfile(message: str) -> bool:
     try:
         now = datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
-        log_file = REPORT_DIR / f"{now}.txt"
+        log_file = REPORT_DIR / f"{now}-{uuid4().hex}.txt"
         with log_file.open("w", encoding="utf-8") as f:
             f.write(f"{message}\n")
         return True
@@ -65,11 +66,15 @@ def translate_and_compress(input: str, language: str):
     return request_gpt(input, system, api_model["translate_model"], check=check_translate)
 
 def pusher(session, limit: int) -> None:
-    todo = get_unpushed(session, limit)
+    push_entries(session, get_unpushed(session, limit))
+
+
+def push_entries(session, todo) -> None:
     if not todo:
         return
 
     parts = []
+    prepared = []
     for v in todo:
         try:
             if not v.video_id:
@@ -112,16 +117,22 @@ def pusher(session, limit: int) -> None:
 
             content, headline, short = normalize_bold(content), normalize_bold(headline), normalize_bold(short)
 
-            (vid_dir / "report.json").write_text(
+            session.refresh(v, ["pushed"])
+            if v.pushed:
+                continue
+            temp_report = vid_dir / "report.json.tmp"
+            temp_report.write_text(
                 json.dumps({"content": content, "headline": headline, "short": short}, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
 
+            temp_report.replace(vid_dir / "report.json")
             notification = f"# {upload_date} {source}\n{title}\n"
             if headline or short:
                 notification += (f"**{headline}**\n" if headline else "") + (f"> {short}\n" if short else "") + "\n---\n"
             notification += content
             parts.append(notification)
+            prepared.append(v)
 
         except Exception:
             continue
@@ -139,10 +150,13 @@ def pusher(session, limit: int) -> None:
             ok = pushto_ntfy(body)
 
         if ok:
-            for v in todo:
-                v.pushed = 1
-            update_entries(session, todo)
+            ids = [v.id for v in prepared]
+            session.query(Video).filter(Video.id.in_(ids), Video.pushed == 0).update(
+                {Video.pushed: 1}, synchronize_session=False
+            )
+            session.commit()
         elif target != "LocalFile":
             pushto_localfile(body)
     except Exception:
+        session.rollback()
         return

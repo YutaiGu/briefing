@@ -21,7 +21,7 @@ if os.path.isdir(_SRC) and _SRC not in sys.path:
 from sqlalchemy.orm import Session
 
 from briefing.config import OUTPUT_DIR, require_config
-from briefing.db import engine, init_db, Video, update_entries
+from briefing.db import DELETED, engine, init_db, Video, update_entries
 
 # stage outputs to drop so they regenerate; whisper.txt is kept on purpose
 STAGE_FILES = ["outline.txt", "brief.txt", "headline.txt", "short.txt", "recommend.txt", "report.json"]
@@ -30,7 +30,7 @@ STAGE_FILES = ["outline.txt", "brief.txt", "headline.txt", "short.txt", "recomme
 def _finished(session):
     return (
         session.query(Video)
-        .filter(Video.downloaded == 1, Video.transcribed == 1)
+        .filter(Video.downloaded == 1, Video.transcribed == 1, Video.pushed != DELETED)
         .order_by(Video.inserted_at.asc())
         .all()
     )
@@ -86,7 +86,7 @@ def main() -> None:
         if args[0] == "--all":
             targets = _finished(session)
         else:
-            targets = session.query(Video).filter(Video.video_id.in_(args)).all()
+            targets = session.query(Video).filter(Video.video_id.in_(args), Video.pushed != DELETED).all()
             for m in set(args) - {v.video_id for v in targets}:
                 print(f"[skip] {m}: not in DB")
 

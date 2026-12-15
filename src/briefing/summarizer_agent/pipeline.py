@@ -22,7 +22,7 @@ def one_summarizer(payload):
     except Exception:
         return None
 
-def summarizer(session) -> None:
+def apply_feedback(session) -> None:
     # fold any new user feedback into the per-domain style preferences first
     try:
         from briefing.summarizer_agent import evolve
@@ -30,6 +30,9 @@ def summarizer(session) -> None:
     except Exception as e:
         print(f"[evolve pass skipped: {e}]")
 
+
+def summarizer(session) -> None:
+    apply_feedback(session)
     todo = get_unsummarized(session, SUMMARIZER_LIMIT)
     if not todo:
         return
@@ -156,6 +159,13 @@ def _split_headline(raw):
         line = line.split(":", 1)[1]
     return line.strip(" *`"), body
 
+def _save_stage(path, text):
+    # A stopped process must not leave a partial result for the next run.
+    temp = path.with_suffix(".tmp")
+    temp.write_text(text, encoding="utf-8")
+    temp.replace(path)
+
+
 def Text_Processing(payload):
     file_name = Path(payload['file_path']).stem
     if not file_name:
@@ -220,7 +230,7 @@ def Text_Processing(payload):
             outlines.append((tag + "\n" if tag else "") + resp)
 
         outline_text = "\n\n".join(outlines)
-        paths["outline"].write_text(outline_text, encoding="utf-8")
+        _save_stage(paths["outline"], outline_text)
 
     ## brief (+ headline) — subjective
     if paths["brief"].exists() and paths["headline"].exists():
@@ -229,14 +239,14 @@ def Text_Processing(payload):
     else:
         raw = _subjective(outline_text, "brief", brief_model)
         headline_text, brief_text = _split_headline(raw)
-        paths["headline"].write_text(headline_text, encoding="utf-8")
-        paths["brief"].write_text(brief_text, encoding="utf-8")
+        _save_stage(paths["headline"], headline_text)
+        _save_stage(paths["brief"], brief_text)
 
     ## short — subjective
     if paths["short"].exists():
         short_text = paths["short"].read_text(encoding="utf-8")
     else:
         short_text = _subjective(brief_text, "short", brief_model)
-        paths["short"].write_text(short_text, encoding="utf-8")
+        _save_stage(paths["short"], short_text)
 
     return payload

@@ -12,6 +12,7 @@ import time
 import webbrowser
 from .config_store import load_config, save_config, get_schema
 from .runner import runner
+from briefing import task_queue
 
 app = FastAPI(title="Local Runner")
 
@@ -24,7 +25,7 @@ app.add_middleware(
 
 from briefing.config import STATIC_DIR, DB_PATH, OUTPUT_DIR, PROGRESS_DIR
 from sqlalchemy.orm import Session
-from briefing.db import engine, save_feedback, get_feedback_map, Feedback
+from briefing.db import DELETED, engine, save_feedback, get_feedback_map, Feedback
 
 BROWSER_URL = os.environ.get("RUNNER_URL", "http://localhost:8000/")
 AUTO_OPEN   = os.environ.get("AUTO_OPEN_BROWSER", "1") != "0"
@@ -119,6 +120,16 @@ async def migration_import(request: Request):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.post("/api/progress/{row_id}/{action}")
+def control_task(row_id: int, action: str, round_id: str):
+    if action not in ("up", "stop", "delete"):
+        raise HTTPException(status_code=400, detail="Unknown task action")
+    pid = runner.status()["pid"]
+    if not pid or not task_queue.change_queue(pid, round_id, row_id, action):
+        raise HTTPException(status_code=409, detail="The queue has changed")
+    return {"ok": True}
+
+
 @app.get("/api/progress")
 def get_progress(limit: int = 300):
     """In-flight videos (not yet pushed) with per-stage status and LLM usage."""
@@ -127,6 +138,14 @@ def get_progress(limit: int = 300):
     if not DB_PATH.exists():
         return {"items": items}
 
+    pid = runner.status()["pid"]
+    with task_queue.queue_lock:
+        queue = task_queue.read_queue(pid) if pid else {}
+    running = queue.get("running", [])
+    waiting = queue.get("waiting", [])
+    positions = {row_id: i for i, row_id in enumerate(waiting, 1)}
+    order = {row_id: i for i, row_id in enumerate(running + waiting)}
+
     def stage(done, error=False):
         return "error" if error else ("done" if done else "pending")
 
@@ -134,9 +153,11 @@ def get_progress(limit: int = 300):
     conn.row_factory = sqlite3.Row
     try:
         # SELECT * so a DB not yet migrated to tokens/cost still works.
+        conn.create_function("queue_rank", 1, lambda row_id: order.get(row_id, len(order)))
         cur = conn.execute(
-            "SELECT * FROM videos WHERE pushed = 0 ORDER BY inserted_at DESC, id DESC LIMIT ?",
-            (limit,),
+            "SELECT * FROM videos WHERE pushed = 0 "
+            "ORDER BY queue_rank(id), inserted_at DESC, id DESC LIMIT ?",
+            (max(limit, len(order)),),
         )
         for r in cur.fetchall():
             d = dict(r)
@@ -153,6 +174,10 @@ def get_progress(limit: int = 300):
                     tprog = 0
 
             items.append({
+                "id": d["id"],
+                "running": d["id"] in running,
+                "stopping": d["id"] in queue.get("stopping", []),
+                "position": positions.get(d["id"]),
                 "video_id": vid,
                 "title": d.get("title") or "",
                 "source": d.get("source") or "",
@@ -165,10 +190,11 @@ def get_progress(limit: int = 300):
                 "cost": float(d.get("cost") or 0.0),
                 "error": dl_err,
             })
+        deleted_ids = [row[0] for row in conn.execute("SELECT id FROM videos WHERE pushed = ?", (DELETED,))]
     finally:
         conn.close()
 
-    return {"items": items}
+    return {"items": items, "round_id": queue.get("round"), "deleted_ids": deleted_ids}
 
 
 @app.get("/api/log")
@@ -197,13 +223,13 @@ def get_reports(limit: int = 200):
             """
             SELECT id, video_id, title, source, downloaded_at, inserted_at, upload_date, pushed, downloaded, webpage_url
             FROM videos
-            WHERE downloaded = 1
+            WHERE downloaded = 1 AND pushed != ?
             ORDER BY REPLACE(REPLACE(REPLACE(REPLACE(
                 COALESCE(NULLIF(upload_date, ''), inserted_at),
                 '-', ''), ':', ''), 'T', ''), ' ', '') DESC, id DESC
             LIMIT ?
             """,
-            (limit,),
+            (DELETED, limit),
         )
         for r in cur.fetchall():
             video_id = (r["video_id"] or "").strip()
@@ -244,7 +270,9 @@ def get_report_detail(video_id: str):
     if DB_PATH.exists():
         conn = sqlite3.connect(DB_PATH.as_posix())
         try:
-            row = conn.execute("SELECT webpage_url FROM videos WHERE video_id = ?", (v,)).fetchone()
+            row = conn.execute("SELECT webpage_url, pushed FROM videos WHERE video_id = ?", (v,)).fetchone()
+            if row and row[1] == DELETED:
+                raise HTTPException(status_code=404, detail="Report deleted")
             if row:
                 webpage_url = row[0] or ""
         finally:

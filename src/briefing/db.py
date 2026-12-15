@@ -26,6 +26,9 @@ PARTIAL_SUFFIXES = {
     ".part", ".partial", ".tmp", ".crdownload", ".download", ".ytdl",
 }
 
+DELETED = 2
+
+
 class Video(Base):
     __tablename__ = "videos"
     id = Column(Integer, primary_key=True, autoincrement=True)
@@ -43,7 +46,7 @@ class Video(Base):
     download_error = Column(String)                             # file name
     transcribed = Column(Integer, nullable=False, default=0)    # 0/1
     summarized = Column(Integer, nullable=False, default=0)     # 0/1
-    pushed = Column(Integer, nullable=False, default=0)         # 0/1
+    pushed = Column(Integer, nullable=False, default=0)         # 0 pending, 1 sent, 2 deleted
     video_id = Column(String)                                   # video filename
     domain = Column(String)                                     # finance / other (set by review stage)
     tokens = Column(Integer, nullable=False, default=0)         # LLM tokens used (summarize)
@@ -156,7 +159,7 @@ def clean_entries(session) -> int:
             reverse=True,
         )
         for rank, v in enumerate(group):
-            if rank < _ENTRIES_LIMIT_INT:
+            if rank < _ENTRIES_LIMIT_INT or v.pushed == DELETED:
                 continue
             try:
                 ts = datetime.fromisoformat(v.inserted_at)
@@ -292,7 +295,7 @@ def update_entries(session, entries: list[Video]) -> int:
 def get_undownloaded(session, source_url: str, limit: int) -> list:
     q = (
         session.query(Video)
-        .filter(Video.downloaded == 0, Video.source == source_url)
+        .filter(Video.pushed == 0, Video.downloaded == 0, Video.source == source_url)
         .order_by(Video.inserted_at.asc())  # Oldest first
     )
     if limit:
@@ -302,7 +305,7 @@ def get_undownloaded(session, source_url: str, limit: int) -> list:
 def get_untranscribed(session, limit: int):
     q = (
         session.query(Video)
-        .filter(Video.downloaded == 1, Video.transcribed == 0)
+        .filter(Video.pushed == 0, Video.downloaded == 1, Video.transcribed == 0)
         .order_by(Video.inserted_at.asc())  # Oldest first
     )
     if limit:
@@ -312,7 +315,7 @@ def get_untranscribed(session, limit: int):
 def get_unsummarized(session, limit: int):
     q = (
         session.query(Video)
-        .filter(Video.downloaded == 1, Video.transcribed == 1, Video.summarized == 0)
+        .filter(Video.pushed == 0, Video.downloaded == 1, Video.transcribed == 1, Video.summarized == 0)
         .order_by(Video.inserted_at.asc())  # Oldest first
     )
     if limit:
